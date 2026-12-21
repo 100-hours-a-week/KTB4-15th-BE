@@ -23,6 +23,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -84,12 +86,12 @@ class AuthServiceTest {
         ReflectionTestUtils.setField(savedMember, "id", 1L);
 
         given(memberRepository.existsByEmail("member@lookddak.com")).willReturn(false);
-        given(memberRepository.save(any(Member.class))).willReturn(savedMember);
+        given(memberRepository.saveAndFlush(any(Member.class))).willReturn(savedMember);
 
         SignUpResponse response = authService.signUp(request);
 
         ArgumentCaptor<Member> memberCaptor = ArgumentCaptor.forClass(Member.class);
-        verify(memberRepository).save(memberCaptor.capture());
+        verify(memberRepository).saveAndFlush(memberCaptor.capture());
 
         Member memberToSave = memberCaptor.getValue();
         assertThat(memberToSave.getEmail()).isEqualTo("member@lookddak.com");
@@ -110,7 +112,23 @@ class AuthServiceTest {
                         assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.EMAIL_ALREADY_EXISTS)
                 );
 
-        verify(memberRepository, never()).save(any(Member.class));
+        verify(memberRepository, never()).saveAndFlush(any(Member.class));
+    }
+
+    @Test
+    @DisplayName("동시 가입으로 이메일 유니크 제약 위반 시 EMAIL_ALREADY_EXISTS를 반환한다")
+    void translateDuplicateEmailConstraintViolation() {
+        SignUpRequest request = new SignUpRequest("member@lookddak.com", "Test1234!");
+        DataIntegrityViolationException violation =
+                new DataIntegrityViolationException("uk_member_email");
+        given(memberRepository.existsByEmail("member@lookddak.com")).willReturn(false);
+        lenient().when(memberRepository.save(any(Member.class))).thenThrow(violation);
+        lenient().when(memberRepository.saveAndFlush(any(Member.class))).thenThrow(violation);
+
+        assertThatThrownBy(() -> authService.signUp(request))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.EMAIL_ALREADY_EXISTS)
+                );
     }
 
     @Test

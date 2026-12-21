@@ -17,6 +17,7 @@ import com.ktb.lookddak.global.security.jwt.RefreshTokenClaims;
 import com.ktb.lookddak.global.security.principal.MemberPrincipal;
 import io.jsonwebtoken.JwtException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -47,7 +48,13 @@ public class AuthService {
 
         String passwordHash = passwordEncoder.encode(request.getPassword());
         Member member = Member.create(request.getEmail(), passwordHash);
-        Member savedMember = memberRepository.save(member);
+        Member savedMember;
+        try {
+            savedMember = memberRepository.saveAndFlush(member);
+        } catch (DataIntegrityViolationException exception) {
+            // A concurrent signup inserted the same email between the check and the insert.
+            throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
+        }
 
         return new SignUpResponse(savedMember.getId());
     }
